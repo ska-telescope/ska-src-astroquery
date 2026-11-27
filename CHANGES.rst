@@ -16,6 +16,9 @@ srcnet
   (Cavern, VOSpace 2.0) through Site Capabilities; ``UserStorageClass`` lists folders, reads metadata,
   downloads and uploads files, creates, moves, renames and deletes files and folders, and makes them
   public or private, with the SRCNet login.
+- ``UserStorageClass.create_home`` creates your home folder at a site whose CANFAR portal you have
+  never used, where the site allows self-allocation; ``HomeCreationError`` explains a refusal (403),
+  a site fault (5xx) or an expired login (401).
 
 eso
 ^^^

@@ -21,6 +21,8 @@ Obtain a client for one site via the factory method::
     us.set_public("home/<user>/results/local.fits")
     us.delete("home/<user>/inbox")
 
+    us.create_home()                             # at a site whose portal you have never used
+
 Sites are found in Site Capabilities: a ``cavern`` service if the site registers
 one, otherwise the site's ``canfar`` science-portal host with ``/cavern``.
 """
@@ -39,7 +41,7 @@ from astropy.table import Table
 
 from astroquery.srcnet._redact import redact_secrets
 from astroquery.srcnet.core import exchange_token_for_service, refresh_token_if_expired
-from astroquery.srcnet.exceptions import handle_exceptions
+from astroquery.srcnet.exceptions import HomeCreationError, handle_exceptions
 
 __all__ = ["UserStorageClass", "list_user_storage_services"]
 
@@ -94,6 +96,9 @@ def _node_path(path):
         raise ValueError(f"path {path!r} has an empty, '.' or '..' segment.")
     return "/".join(parts)
 
+
+#: ``vos://<authority>`` at the start of a node URI.
+_VOS_AUTHORITY = re.compile(r"^vos://[^/]+")
 
 #: Characters Cavern can't store in a name, found live (Nov 2026): the service fails with a 500
 #: ("VOSURI syntax") or mangles the name for whitespace, '#', '%' and non-ASCII letters, and
@@ -311,12 +316,15 @@ class UserStorageClass(_SrcnetTokenProxy):
     token_service : str, optional
         Exchange the login token for this service's audience before each call.
         ``None`` (the default) sends the token as it is.
+    site : str, optional
+        The site's name, used in messages; defaults to the service's host.
     """
 
-    def __init__(self, srcnet_client, url, token_service=None):
+    def __init__(self, srcnet_client, url, token_service=None, site=None):
         super().__init__(srcnet_client)
         self.url = url.rstrip("/")
         self.token_service = token_service
+        self.site = site or urlparse(self.url).netloc
 
     def __repr__(self):
         return f"<UserStorageClass {self.url}>"
@@ -373,7 +381,7 @@ class UserStorageClass(_SrcnetTokenProxy):
             if path == self.home:
                 raise FileNotFoundError(
                     f"You have no home folder in the user storage at {self.url}. It is created the first time "
-                    "you use this site's CANFAR science portal."
+                    "you use this site's CANFAR science portal; create_home() creates it where the site allows."
                 ) from None
             raise
         rows = [_node_row(child) for child in node.findall(f"{{{_VOS}}}nodes/{{{_VOS}}}node")]
@@ -583,6 +591,58 @@ class UserStorageClass(_SrcnetTokenProxy):
         body = self._node_xml(path, node_type, {_PROPERTIES["is_public"]: "true" if public else "false"})
         self._request("POST", f"{self.url}/nodes/{_url_path(path)}", data=body, headers={"Content-Type": "text/xml"})
         return self.info(path)
+
+    def create_home(self):
+        """Create your home folder, ``home/<username>``, if it doesn't exist yet.
+
+        Cavern creates a user's home the first time they start a session in the
+        site's CANFAR science portal; until then every call for that user fails
+        with "not found". Sites that allow self-allocation also let you create
+        exactly ``home/<username>`` yourself, which this does. Safe to repeat.
+
+        Returns
+        -------
+        str
+            ``"created"``, or ``"exists"`` if the home was already there.
+
+        Raises
+        ------
+        HomeCreationError
+            The site refused or failed: ``status`` 401 (log in again), 403 (the
+            site doesn't allow self-allocation: start a session in its portal
+            once instead), 5xx (a site fault to report). ``site`` and ``body``
+            give the details.
+        """
+        home = self.home
+        # Ask for the home itself: some sites leave the user's own home out of the /home listing.
+        resp = self._request("GET", f"{self.url}/nodes/{_url_path(home)}", params={"detail": "min", "limit": 0},
+                             expected=(200, 404))
+        if resp.status_code == 200:
+            return "exists"
+        # The VOSpace authority comes from /home: the user's home has no node to read it from yet.
+        parent = self._request("GET", f"{self.url}/nodes/home", params={"detail": "min", "limit": 0})
+        try:
+            uri = ET.fromstring(parent.content).get("uri", "")
+        except ET.ParseError as exc:
+            raise ValueError(f"User storage at {self.site} returned something that isn't a VOSpace node "
+                             "for home.") from exc
+        authority = _VOS_AUTHORITY.match(uri)
+        if not authority:
+            raise ValueError(f"User storage at {self.site} reported no VOSpace URI for home.")
+        node = ET.Element(f"{{{_VOS}}}node", {f"{{{_XSI}}}type": "vos:ContainerNode",
+                                              "uri": f"{authority.group()}/{_url_path(home)}"})
+        ET.SubElement(node, f"{{{_VOS}}}properties")
+        ET.SubElement(node, f"{{{_VOS}}}nodes")
+        # Every answer is interpreted here, so the PUT bypasses _request's error mapping.
+        resp = self.session.request("PUT", f"{self.url}/nodes/{_url_path(home)}",
+                                    data=ET.tostring(node, encoding="UTF-8", xml_declaration=True),
+                                    headers={**self._headers(), "Content-Type": "text/xml"},
+                                    timeout=USER_STORAGE_TIMEOUT_S)
+        if resp.status_code in (200, 201):
+            return "created"
+        if resp.status_code == 409:
+            return "exists"
+        raise HomeCreationError(resp.status_code, self.site, redact_secrets(resp.text[:200].strip()))
 
     # ── Internals ─────────────────────────────────────────────────────────────
 

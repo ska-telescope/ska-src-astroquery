@@ -661,3 +661,88 @@ class TestReviewFixes:
                            ("PUT", "/nodes/home/alice/old%20folder/new"): _resp(201)})
         srcnet.session.request.side_effect = fake
         assert rw.mkdir("home/alice/old folder/new", parents=True) == "home/alice/old folder/new"
+
+
+HOME = _node("home", "vos:ContainerNode")
+
+
+class TestCreateHome:
+
+    @staticmethod
+    def _cavern(srcnet, put=None, home=None, parent=HOME, user="alice"):
+        routes = {("GET", f"/nodes/home/{user}"): home or _resp(404, "NodeNotFound"),
+                  ("GET", "/nodes/home"): _resp(200, parent)}
+        if put is not None:
+            routes[("PUT", f"/nodes/home/{user}")] = put
+        fake = FakeCavern(routes)
+        srcnet.session.request.side_effect = fake
+        return fake
+
+    def test_existing_home_sends_no_put(self, rw, srcnet):
+        fake = self._cavern(srcnet, home=_resp(200, _node("home/alice", "vos:ContainerNode")))
+        assert rw.create_home() == "exists"
+        assert [m for m, _, _ in fake.calls] == ["GET"]
+        assert fake.calls[0][2]["params"] == {"detail": "min", "limit": 0}
+
+    def test_creates_container_node_with_authority_from_home(self, rw, srcnet):
+        fake = self._cavern(srcnet, put=_resp(201))
+        assert rw.create_home() == "created"
+        method, url, kw = fake.calls[-1]
+        body = kw["data"].decode()
+        assert method == "PUT" and url == f"{BASE}/nodes/home/alice"
+        assert kw["headers"]["Content-Type"] == "text/xml" and kw["headers"]["Authorization"] == "Bearer t"
+        assert 'xsi:type="vos:ContainerNode"' in body and 'uri="vos://example.org~cavern/home/alice"' in body
+
+    def test_conflict_means_it_exists(self, rw, srcnet):
+        self._cavern(srcnet, put=_resp(409, "DuplicateNode"))
+        assert rw.create_home() == "exists"
+
+    @pytest.mark.parametrize("status, guidance", [
+        (403, "does not let you create your home folder yourself"),
+        (500, "This is a site fault, often its POSIX mapper"),
+        (401, "Log in again"),
+    ])
+    def test_refusals_carry_status_and_guidance(self, srcnet, status, guidance):
+        from astroquery.srcnet.exceptions import HomeCreationError
+        store = UserStorageClass(srcnet, BASE, site="ESPSRC")
+        store._headers = lambda: {"Authorization": "Bearer t"}
+        self._cavern(srcnet, put=_resp(status, "PosixMapperClient.augment failed" + "x" * 300))
+        with pytest.raises(HomeCreationError) as err:
+            store.create_home()
+        assert err.value.status == status and err.value.site == "ESPSRC"
+        assert guidance in str(err.value) and "ESPSRC" in str(err.value)
+        assert err.value.body.startswith("PosixMapperClient") and len(err.value.body) == 200
+
+    def test_site_defaults_to_host(self, rw, srcnet):
+        from astroquery.srcnet.exceptions import HomeCreationError
+        self._cavern(srcnet, put=_resp(403, "PermissionDenied"))
+        with pytest.raises(HomeCreationError, match="canfar.example.org does not let you"):
+            rw.create_home()
+
+    def test_home_without_uri(self, rw, srcnet):
+        fake = self._cavern(srcnet, put=_resp(201), parent=HOME.replace('uri="vos://example.org~cavern/home" ', ""))
+        with pytest.raises(ValueError, match="no VOSpace URI"):
+            rw.create_home()
+        assert "PUT" not in [m for m, _, _ in fake.calls]
+
+    def test_username_is_encoded_in_url_and_escaped_in_xml(self, srcnet):
+        srcnet.access_token = _token(preferred_username="a b&<c>", exp=4102444800)
+        store = UserStorageClass(srcnet, BASE)
+        store._headers = lambda: {"Authorization": "Bearer t"}
+        fake = self._cavern(srcnet, put=_resp(201), user="a%20b%26%3Cc%3E")
+        assert store.create_home() == "created"
+        _, url, kw = fake.calls[-1]
+        assert url == f"{BASE}/nodes/home/a%20b%26%3Cc%3E"
+        body = kw["data"].decode()
+        assert 'uri="vos://example.org~cavern/home/a%20b%26%3Cc%3E"' in body and "<c>" not in body
+
+    def test_other_errors_checking_the_home_are_raised(self, rw, srcnet):
+        self._cavern(srcnet, home=_resp(503, "down"))
+        with pytest.raises(OSError, match="503"):
+            rw.create_home()
+
+    def test_factory_passes_the_site_name(self):
+        from astroquery.srcnet import SRCNetClass
+        client = SRCNetClass(access_token="x", refresh_token="y")
+        with patch("astroquery.srcnet.user_storage._SiteCapabilities.find", return_value=BASE):
+            assert client.get_user_storage("ESPSRC").site == "ESPSRC"

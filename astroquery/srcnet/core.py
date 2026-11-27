@@ -394,7 +394,7 @@ class SRCNetClass(BaseVOQuery, BaseQuery):
             raise ValueError("Give either site= or url=.")
         if url is None:
             url = _SiteCapabilities(self).find(site)
-        return UserStorageClass(self, url, token_service=token_service)
+        return UserStorageClass(self, url, token_service=token_service, site=site)
 
     def get_metadata(self, namespace, name, plugin="POSTGRES_JSON"):
         """Convenience proxy — delegates to :meth:`~DataAccessClass.get_metadata`."""

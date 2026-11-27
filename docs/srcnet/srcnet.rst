@@ -470,6 +470,24 @@ Cavern can't store spaces, ``#``, ``%``, ``?`` or non-ASCII letters in names
 ``ValueError`` instead of letting the service fail. Characters such as ``+``,
 ``( )``, ``,``, ``&``, ``:``, ``~`` and ``@`` work.
 
+Your home folder exists only at sites whose CANFAR science portal you have
+used: Cavern creates it when you first start a session there, and until then
+every call fails with ``FileNotFoundError``. ``create_home`` creates it
+yourself, at sites that allow this ("self-allocation"). It is safe to repeat:
+
+.. code-block:: python
+
+    >>> us = SRCNet.get_user_storage("SWESRC")
+    >>> us.create_home()             # 'created', or 'exists' if it was already there
+
+Where the site refuses or fails, ``create_home`` raises ``HomeCreationError``
+(from ``astroquery.srcnet.exceptions``) with the HTTP ``status``, the ``site``
+and the start of the service's answer (``body``): 403 means the site doesn't
+allow self-allocation, so start a session in its portal once instead, or ask
+its administrators to allow it (a self-allocate group, or the SRCNet
+Permissions API rule for ``/home/{username}``); 5xx is a fault at the site to
+report to its administrators; 401 means log in again.
+
 
 Software Discovery
 ------------------

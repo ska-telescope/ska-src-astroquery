@@ -146,3 +146,36 @@ class DownloadFailed(CustomException):
         self.failures = failures
         self.message = "No site could serve {did}. {reasons}".format(did=did, reasons="; ".join(failures) or "No replicas.")
         super().__init__(self.message)
+
+
+class HomeCreationError(CustomException):
+    """Raised when a site's user storage doesn't create your home folder.
+
+    *status* is the service's HTTP status, *site* the site (or its host) and
+    *body* the start of the service's answer, already redacted.
+    """
+
+    def __init__(self, status, site, body=""):
+        self.status = status
+        self.site = site
+        self.body = body
+        if status == 401:
+            message = (f"The user storage at {site} did not accept your login token. "
+                       "Log in again with SRCNet.login() and retry.")
+        elif status == 403:
+            message = (
+                f"{site} does not let you create your home folder yourself. Open the site's CANFAR science "
+                "portal once and start a session, which creates it, or ask the site's administrators to allow "
+                "self-allocation for SRCNet users (a self-allocate group, or the SRCNet Permissions API rule "
+                "for /home/{username})."
+            )
+        elif status >= 500:
+            message = (
+                f"The user storage at {site} failed while creating your home folder (error {status}). This is "
+                "a site fault, often its POSIX mapper. Report it to the site's administrators with the details "
+                f"below.\nDetails: {body}"
+            )
+        else:
+            message = f"The user storage at {site} refused to create your home folder (error {status}): {body}"
+        self.message = message
+        super().__init__(self.message)
