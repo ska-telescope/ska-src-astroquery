@@ -25,7 +25,7 @@ ENVIRONMENTS = {
         "tap":             "https://ws.cadc-ccda.hia-iha.nrc-cnrc.gc.ca/argus",
         "data_access_tap": "https://dachs.ivoa.srcnet.skao.int/tap",
         "datalink":        "https://datalink.ivoa.srcdev.skao.int/rucio/links",
-        "software_tap":    "https://software-discovery.ral-preprod.uksrc.org/tap/",
+        "software_tap":    "https://software-discovery.ral-dev.uksrc.org/tap/",  # RAL pre-production
         "chat":            "https://chat.srcdev.skao.int",
         # One Site Capabilities lists every site, pre-production ones included.
         "site_capabilities": "https://site-capabilities.srcnet.skao.int/api/v1",
