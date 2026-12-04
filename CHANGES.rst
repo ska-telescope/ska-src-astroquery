@@ -286,6 +286,13 @@ skyview
 
 - Fix bug for ``radius`` parameter to not behave as diameter. [#2601]
 
+srcnet
+^^^^^^
+
+- The ``preprod`` environment's ``software_tap`` now points at RAL's pre-production Software
+  Discovery at ``software-discovery.ral-dev.uksrc.org``; the old ``ral-preprod.uksrc.org`` host
+  refuses connections from outside RAL.
+
 svo_fps
 ^^^^^^^
 
